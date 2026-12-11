@@ -92,7 +92,12 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
 .view{position:relative;flex:1;margin:14px 0;border-radius:24px;overflow:hidden;background:#000}
 .view video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .frame{position:absolute;left:50%;top:50%;width:min(64vw,260px);aspect-ratio:1;transform:translate(-50%,-50%);border-radius:22px;box-shadow:0 0 0 100vmax #0009;outline:3px solid var(--lime)}
-.scanMsg{text-align:center;font-size:15px;min-height:3em}
+.scanMsg{text-align:center;font-size:15px;min-height:3em;margin:8px 0}
+.camRow{display:flex;gap:10px;align-items:center}
+.zoom{flex:1;display:flex;align-items:center;gap:10px;font-size:14px;white-space:nowrap}
+.zoom[hidden],.camSw[hidden]{display:none}
+.zoom input{--c:var(--lime)}
+.camSw{height:44px;border-radius:12px;border:1px solid #3d4439;background:#262b24;color:#f1f4ec;padding:0 14px;white-space:nowrap;margin-left:auto}
 .sheet .big{background:#262b24;border-color:#3d4439;color:#f1f4ec;position:relative}
 #toast{position:fixed;left:50%;bottom:max(20px,env(safe-area-inset-bottom));transform:translateX(-50%);width:min(92vw,520px);background:#151813;color:#f1f4ec;border-radius:16px;padding:12px 14px;display:flex;gap:12px;align-items:center;justify-content:space-between;z-index:20;box-shadow:0 8px 30px #0005;font-size:15px}
 #toast[hidden]{display:none}
@@ -173,7 +178,11 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
 
 <div class="sheet" id="scan" hidden role="dialog" aria-modal="true" aria-labelledby="scanH">
   <header><h2 id="scanH">QR 코드 스캔</h2><button class="x" id="scanX" aria-label="닫기">×</button></header>
-  <div class="view"><video id="vid" playsinline muted></video><div class="frame"></div></div>
+  <div class="view" id="view"><video id="vid" playsinline muted></video><div class="frame"></div></div>
+  <div class="camRow">
+    <label class="zoom" id="zoomRow" hidden>확대<input type="range" id="zoom" min="1" max="4" step="0.1" value="1" aria-label="카메라 확대"></label>
+    <button class="camSw" id="camSw" hidden>렌즈 바꾸기</button>
+  </div>
   <p class="scanMsg" id="scanMsg">QR 코드를 네모 안에 맞춰 주세요</p>
   <label class="big">사진을 찍어서 읽기
     <input type="file" id="shot" accept="image/*" capture="environment">
@@ -367,10 +376,20 @@ au.addEventListener('playing', () => { if (cur) $('sub').textContent = cur.kind 
 au.addEventListener('error', () => {
   if (!cur || !au.getAttribute('src')) return;
   if (urlIdx < cur.urls.length - 1) { urlIdx++; au.src = cur.urls[urlIdx]; au.load(); au.play().catch(() => {}); return; }
-  $('sub').textContent = '재생할 수 없습니다';
-  toast(cur.kind === 'drive'
-    ? '드라이브 파일을 열 수 없습니다. 공유가 ‘링크가 있는 모든 사용자’인지, mp3 파일이 맞는지 확인하세요.'
-    : '이 파일을 재생할 수 없습니다.', null, null, 8000);
+  const code = au.error ? au.error.code : 0;
+  const why = { 1: '불러오기가 중단됨', 2: '인터넷 연결 문제', 3: '파일이 손상됐거나 mp3가 아님', 4: '음악 대신 다른 내용(로그인·안내 페이지)을 받음' }[code] || '알 수 없는 이유';
+  $('sub').textContent = `재생할 수 없습니다 · ${why} (코드 ${code})`;
+  if (cur.kind === 'drive') {
+    const view = `https://drive.google.com/file/d/${encodeURIComponent(cur.id)}/view`;
+    toast(code === 2
+      ? '인터넷 연결을 확인하고 다시 눌러 주세요.'
+      : '드라이브 파일을 받을 수 없습니다. 파일 공유가 ‘링크가 있는 모든 사용자’로 돼 있는지 확인하세요. 로그인 없이 열리는지 드라이브에서 바로 확인할 수 있습니다.',
+      '드라이브에서 열기', () => window.open(view, '_blank'), 15000);
+  } else if (cur.kind === 'url') {
+    toast('이 링크는 mp3 파일 주소가 아닙니다: ' + cur.url.slice(0, 60), null, null, 10000);
+  } else {
+    toast('이 파일을 재생할 수 없습니다. mp3 파일이 맞는지 확인하세요.', null, null, 8000);
+  }
 });
 
 function paint() {
@@ -437,9 +456,13 @@ const ctx = cvs.getContext('2d', { willReadFrequently: true });
 async function decode(src, w, h, hard) {
   if (det) { try { const r = await det.detect(src); if (r[0]) return r[0].rawValue; } catch (e) {} }
   if (!window.jsQR) return null;
-  const k = Math.min(1, (hard ? 1200 : 640) / Math.max(w, h));
-  cvs.width = Math.round(w * k); cvs.height = Math.round(h * k);
-  ctx.drawImage(src, 0, 0, cvs.width, cvs.height);
+  // live video: read only the centre square (where the frame is) at good resolution
+  const side = hard ? Math.max(w, h) : Math.min(w, h) * 0.75;
+  const sx = hard ? 0 : (w - side) / 2, sy = hard ? 0 : (h - side) / 2;
+  const sw = hard ? w : side, sh = hard ? h : side;
+  const k = Math.min(1, (hard ? 1200 : 800) / Math.max(sw, sh));
+  cvs.width = Math.round(sw * k); cvs.height = Math.round(sh * k);
+  ctx.drawImage(src, sx, sy, sw, sh, 0, 0, cvs.width, cvs.height);
   const img = ctx.getImageData(0, 0, cvs.width, cvs.height);
   const c = jsQR(img.data, img.width, img.height, { inversionAttempts: hard ? 'attemptBoth' : 'dontInvert' });
   return c ? c.data : null;
@@ -457,7 +480,13 @@ async function openScan() {
     return;
   }
   try {
+    // 1) ask permission with any back camera, so device labels become readable
     stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+    // 2) Samsung phones often hand out the ultra-wide lens, which cannot focus up close: switch to the main lens
+    const want = await pickCamera();
+    const have = stream.getVideoTracks()[0].getSettings().deviceId;
+    if (want && want !== have) await startCam(want);
+    else await tune();
     const v = $('vid');
     v.srcObject = stream;
     await v.play();
@@ -468,6 +497,74 @@ async function openScan() {
       : '카메라를 열 수 없습니다. 아래 사진 촬영을 쓰세요.';
   }
 }
+const CAM = 'mp3p.cam', ZOOM = 'mp3p.zoom';
+let cams = [];
+async function pickCamera() {
+  cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+  $('camSw').hidden = cams.length < 2;
+  const saved = store.get(CAM, null);
+  if (saved && cams.some(d => d.deviceId === saved)) return saved;
+  const back = cams.filter(d => /back|rear|environment|후면/i.test(d.label));
+  // Android labels look like "camera2 0, facing back": lens 0 is the main camera with autofocus
+  const main = back.find(d => /(^|\D)0(\D|$)/.test(d.label)) || back[0];
+  return main ? main.deviceId : null;
+}
+async function startCam(id) {
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = await navigator.mediaDevices.getUserMedia({
+    video: { deviceId: { exact: id }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false
+  });
+  await tune();
+}
+async function tune() {
+  const tr = stream.getVideoTracks()[0];
+  const caps = tr.getCapabilities ? tr.getCapabilities() : {};
+  if (caps.focusMode && caps.focusMode.includes('continuous')) {
+    try { await tr.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch (e) {}
+  }
+  const zr = $('zoom');
+  if (caps.zoom && caps.zoom.max > 1) {
+    zr.min = caps.zoom.min; zr.max = Math.min(caps.zoom.max, 8); zr.step = caps.zoom.step || 0.1;
+    const z = Math.min(+zr.max, Math.max(+zr.min, +store.get(ZOOM, 2)));
+    zr.value = z;
+    zr.style.setProperty('--p', ((z - zr.min) / (zr.max - zr.min) * 100) + '%');
+    $('zoomRow').hidden = false;
+    try { await tr.applyConstraints({ advanced: [{ zoom: z }] }); } catch (e) {}
+    $('scanMsg').textContent = '휴대폰을 QR에서 한 뼘(20cm 이상) 떨어뜨리고, 확대 막대로 키워 맞추세요';
+  } else {
+    $('zoomRow').hidden = true;
+    $('scanMsg').textContent = '흐리면 휴대폰을 QR에서 조금 더 떨어뜨려 보세요. 화면을 누르면 초점을 다시 잡습니다';
+  }
+}
+$('zoom').oninput = e => {
+  const z = +e.target.value, zr = e.target;
+  zr.style.setProperty('--p', ((z - zr.min) / (zr.max - zr.min) * 100) + '%');
+  store.set(ZOOM, z);
+  if (stream) stream.getVideoTracks()[0].applyConstraints({ advanced: [{ zoom: z }] }).catch(() => {});
+};
+$('camSw').onclick = async () => {
+  if (!stream || cams.length < 2) return;
+  const have = stream.getVideoTracks()[0].getSettings().deviceId;
+  const i = cams.findIndex(d => d.deviceId === have);
+  const next = cams[(i + 1) % cams.length];
+  store.set(CAM, next.deviceId);
+  try {
+    await startCam(next.deviceId);
+    $('vid').srcObject = stream;
+    await $('vid').play();
+    toast('렌즈: ' + (next.label || (i + 2) + '번 카메라'), null, null, 2500);
+  } catch (e) { toast('이 렌즈는 열 수 없습니다. 한 번 더 눌러 보세요.'); }
+};
+$('view').onclick = async () => {
+  if (!stream) return;
+  const tr = stream.getVideoTracks()[0];
+  const caps = tr.getCapabilities ? tr.getCapabilities() : {};
+  if (!caps.focusMode) return;
+  try {
+    if (caps.focusMode.includes('single-shot')) await tr.applyConstraints({ advanced: [{ focusMode: 'single-shot' }] });
+    if (caps.focusMode.includes('continuous')) setTimeout(() => tr.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {}), 1200);
+  } catch (e) {}
+};
 async function tick() {
   if (!stream) return;
   const v = $('vid');
