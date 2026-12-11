@@ -97,6 +97,9 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
 .frame{position:absolute;left:50%;top:50%;width:min(64vw,260px);aspect-ratio:1;transform:translate(-50%,-50%);border-radius:22px;box-shadow:0 0 0 100vmax #0009;outline:3px solid var(--lime)}
 .scanMsg{text-align:center;font-size:15px;min-height:3em;margin:8px 0}
 .camRow{display:flex;gap:10px;align-items:center}
+.view video{transform:scale(var(--dz,1));transform-origin:center}
+.sheet .shotBtn{background:var(--lime);color:#151813;border-color:var(--lime)}
+.diag{font-size:12px;color:#9ea898;text-align:center;margin:8px 0 0;min-height:1.2em;overflow-wrap:anywhere}
 .zoom{flex:1;display:flex;align-items:center;gap:10px;font-size:14px;white-space:nowrap}
 .zoom[hidden],.camSw[hidden]{display:none}
 .zoom input{--c:var(--lime)}
@@ -191,9 +194,10 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
     <button class="camSw" id="camSw" hidden>렌즈 바꾸기</button>
   </div>
   <p class="scanMsg" id="scanMsg">QR 코드를 네모 안에 맞춰 주세요</p>
-  <label class="big">사진을 찍어서 읽기
+  <label class="big shotBtn">흐릿하면: 기본 카메라로 찍어서 읽기
     <input type="file" id="shot" accept="image/*" capture="environment">
   </label>
+  <p class="diag" id="diag"></p>
 </div>
 
 <div id="toast" hidden role="status"><span id="toastT"></span><button id="toastB" hidden></button></div>
@@ -599,18 +603,21 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveP
 /* ---------- QR scanner ---------- */
 let stream = null, scanTimer = 0, det = null, cvs = document.createElement('canvas');
 const ctx = cvs.getContext('2d', { willReadFrequently: true });
-async function decode(src, w, h, hard) {
+let dz = 1, hwZoom = false, tickN = 0;
+// mode: 'frame' = the square inside the on-screen frame, 'full' = whole video, 'photo' = a still photo
+async function decode(src, w, h, mode) {
   if (det) { try { const r = await det.detect(src); if (r[0]) return r[0].rawValue; } catch (e) {} }
   if (!window.jsQR) return null;
-  // live video: read only the centre square (where the frame is) at good resolution
-  const side = hard ? Math.max(w, h) : Math.min(w, h) * 0.75;
-  const sx = hard ? 0 : (w - side) / 2, sy = hard ? 0 : (h - side) / 2;
-  const sw = hard ? w : side, sh = hard ? h : side;
-  const k = Math.min(1, (hard ? 1200 : 800) / Math.max(sw, sh));
+  let sx = 0, sy = 0, sw = w, sh = h, max = mode === 'photo' ? 1400 : 1000;
+  if (mode === 'frame') {
+    const side = Math.min(w, h) * 0.75 / dz;
+    sx = (w - side) / 2; sy = (h - side) / 2; sw = sh = side; max = 900;
+  }
+  const k = Math.min(1, max / Math.max(sw, sh));
   cvs.width = Math.round(sw * k); cvs.height = Math.round(sh * k);
   ctx.drawImage(src, sx, sy, sw, sh, 0, 0, cvs.width, cvs.height);
   const img = ctx.getImageData(0, 0, cvs.width, cvs.height);
-  const c = jsQR(img.data, img.width, img.height, { inversionAttempts: hard ? 'attemptBoth' : 'dontInvert' });
+  const c = jsQR(img.data, img.width, img.height, { inversionAttempts: mode === 'photo' ? 'attemptBoth' : 'dontInvert' });
   return c ? c.data : null;
 }
 async function initDetector() {
@@ -629,9 +636,10 @@ async function openScan() {
     // 1) ask permission with any back camera, so device labels become readable
     stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
     // 2) Samsung phones often hand out the ultra-wide lens, which cannot focus up close: switch to the main lens
+    // 3) and reopen at full resolution: the default 640x480 picture is too coarse for small QR codes
     const want = await pickCamera();
     const have = stream.getVideoTracks()[0].getSettings().deviceId;
-    if (want && want !== have) await startCam(want);
+    if (want || have) await startCam(want || have);
     else await tune();
     const v = $('vid');
     v.srcObject = stream;
@@ -669,25 +677,39 @@ async function tune() {
     try { await tr.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch (e) {}
   }
   const zr = $('zoom');
-  if (caps.zoom && caps.zoom.max > 1) {
-    zr.min = caps.zoom.min; zr.max = Math.min(caps.zoom.max, 8); zr.step = caps.zoom.step || 0.1;
-    const z = Math.min(+zr.max, Math.max(+zr.min, +store.get(ZOOM, 2)));
-    zr.value = z;
-    zr.style.setProperty('--p', ((z - zr.min) / (zr.max - zr.min) * 100) + '%');
-    $('zoomRow').hidden = false;
-    try { await tr.applyConstraints({ advanced: [{ zoom: z }] }); } catch (e) {}
-    $('scanMsg').textContent = '휴대폰을 QR에서 한 뼘(20cm 이상) 떨어뜨리고, 확대 막대로 키워 맞추세요';
-  } else {
-    $('zoomRow').hidden = true;
-    $('scanMsg').textContent = '흐리면 휴대폰을 QR에서 조금 더 떨어뜨려 보세요. 화면을 누르면 초점을 다시 잡습니다';
-  }
+  hwZoom = !!(caps.zoom && caps.zoom.max > 1);
+  if (hwZoom) { zr.min = caps.zoom.min; zr.max = Math.min(caps.zoom.max, 8); zr.step = caps.zoom.step || 0.1; }
+  else { zr.min = 1; zr.max = 4; zr.step = 0.1; }
+  const z = Math.min(+zr.max, Math.max(+zr.min, +store.get(ZOOM, 2)));
+  zr.value = z;
+  await setZoom(z);
+  $('zoomRow').hidden = false;
+  $('scanMsg').textContent = '휴대폰을 QR에서 한 뼘(20cm 이상) 떨어뜨리고, 확대 막대로 QR을 네모에 맞게 키우세요. 화면을 누르면 초점을 다시 잡습니다';
+  showDiag();
 }
-$('zoom').oninput = e => {
-  const z = +e.target.value, zr = e.target;
+async function setZoom(z) {
+  const zr = $('zoom');
   zr.style.setProperty('--p', ((z - zr.min) / (zr.max - zr.min) * 100) + '%');
   store.set(ZOOM, z);
-  if (stream) stream.getVideoTracks()[0].applyConstraints({ advanced: [{ zoom: z }] }).catch(() => {});
-};
+  if (hwZoom && stream) {
+    dz = 1;
+    try { await stream.getVideoTracks()[0].applyConstraints({ advanced: [{ zoom: z }] }); } catch (e) {}
+  } else dz = z;
+  $('vid').style.setProperty('--dz', dz);
+}
+function showDiag() {
+  const tr = stream && stream.getVideoTracks()[0];
+  if (!tr) { $('diag').textContent = ''; return; }
+  const st = tr.getSettings(), c = tr.getCapabilities ? tr.getCapabilities() : {};
+  $('diag').textContent = [
+    tr.label || '카메라',
+    st.width && st.height ? `${st.width}×${st.height}` : '',
+    c.focusMode ? '초점 ' + c.focusMode.join('/') : '초점 조절 정보 없음',
+    hwZoom ? '카메라 확대' : '화면 확대',
+    cams.length + '개 카메라'
+  ].filter(Boolean).join(' · ');
+}
+$('zoom').oninput = e => { setZoom(+e.target.value); };
 $('camSw').onclick = async () => {
   if (!stream || cams.length < 2) return;
   const have = stream.getVideoTracks()[0].getSettings().deviceId;
@@ -715,7 +737,7 @@ async function tick() {
   if (!stream) return;
   const v = $('vid');
   if (v.readyState >= 2 && v.videoWidth) {
-    const txt = await decode(v, v.videoWidth, v.videoHeight, false);
+    const txt = await decode(v, v.videoWidth, v.videoHeight, tickN++ % 3 === 2 ? 'full' : 'frame');
     if (txt && stream) { if (navigator.vibrate) navigator.vibrate(60); closeScan(); found(txt); return; }
   }
   scanTimer = setTimeout(tick, 150);
@@ -736,9 +758,9 @@ $('shot').onchange = async e => {
   $('scanMsg').textContent = '사진에서 QR 코드를 찾는 중…';
   try {
     const bm = await createImageBitmap(f);
-    const txt = await decode(bm, bm.width, bm.height, true);
+    const txt = await decode(bm, bm.width, bm.height, 'photo');
     if (txt) { closeScan(); found(txt); }
-    else $('scanMsg').textContent = 'QR 코드를 찾지 못했습니다. 더 가까이, 밝은 곳에서 다시 찍어 주세요.';
+    else $('scanMsg').textContent = 'QR 코드를 찾지 못했습니다. 기본 카메라에서 QR을 화면 가운데 크게 두고, 초점이 잡힌 뒤 찍어 주세요.';
   } catch (err) { $('scanMsg').textContent = '사진을 읽을 수 없습니다.'; }
 };
 
