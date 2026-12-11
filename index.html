@@ -73,6 +73,9 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
 .link input{flex:1;height:48px;border-radius:14px;border:1px solid var(--line);background:var(--panel);padding:0 12px;font-size:16px}
 .link button{height:48px;border-radius:14px;border:0;background:var(--acc);color:#fff;font-weight:600;padding:0 18px;white-space:nowrap}
 .hint{color:var(--mute);font-size:13px;margin:6px 2px 0}
+.auth{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;padding:8px 8px 8px 14px;border-radius:14px;background:var(--panel);border:1px solid var(--line);font-size:14px}
+.auth[hidden]{display:none}
+.auth button{height:44px;border-radius:12px;border:1px solid var(--line);background:var(--bg);font-weight:600;padding:0 14px;white-space:nowrap}
 .recent{margin-top:22px}
 .recent ul{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
 .recent li{display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--line)}
@@ -168,7 +171,11 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
     <input type="url" id="linkI" placeholder="구글 드라이브 링크 붙여넣기" inputmode="url" autocomplete="off" aria-label="구글 드라이브 링크">
     <button type="submit">재생</button>
   </form>
-  <p class="hint">드라이브 파일은 공유 설정이 ‘링크가 있는 모든 사용자’여야 재생됩니다.</p>
+  <div class="auth" id="auth" hidden>
+    <span id="authS">비공개 드라이브 파일은 구글 로그인이 필요합니다</span>
+    <button id="authB">구글 로그인</button>
+  </div>
+  <p class="hint">공개 파일은 바로 재생되고, 비공개 파일은 파일 주인 계정으로 로그인하면 재생됩니다.</p>
 
   <section class="recent">
     <h2>최근 재생</h2>
@@ -193,6 +200,7 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
 <audio id="au" preload="metadata"></audio>
 
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+<script src="https://accounts.google.com/gsi/client" async></script>
 <script>
 {
 const $ = id => document.getElementById(id);
@@ -200,6 +208,8 @@ const au = $('au');
 // Google blocks cross-site requests to Drive's download links (403), so public files are read
 // through the Drive API, which allows web pages. The key is restricted to this site and to the Drive API.
 const DRIVE_KEY = 'AIzaSyARnftyz344Z0_upZTSMt8r8jRBOKxGXFE';
+// OAuth client for Google sign-in (private files). Not a secret; only works from this site.
+const CLIENT_ID = '936174026493-o84dd8glj2kceujcatg234d6aqgf2c72.apps.googleusercontent.com';
 let driveWhy = '';
 const POS = 'mp3p.pos.', REC = 'mp3p.recent', SPD = 'mp3p.speed';
 const CIRC = 552.92;
@@ -312,36 +322,137 @@ function driveId(text) {
   return q && /^[\w-]{10,}$/.test(q) ? q : null;
 }
 const API = 'https://www.googleapis.com/drive/v3/files/';
-function loadDrive(id, title) {
-  const e = encodeURIComponent(id);
-  driveWhy = '';
-  load({
-    key: 'drive:' + id, kind: 'drive', id,
-    title: title || '드라이브 파일 ' + id.slice(0, 6),
-    urls: DRIVE_KEY
-      ? [`${API}${e}?alt=media&supportsAllDrives=true&key=${DRIVE_KEY}`]
-      : [`https://drive.usercontent.google.com/download?id=${e}&export=download&confirm=t`]
+const SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
+const TOK = 'mp3p.tok';
+let tok = store.get(TOK, null), tokenClient = null, afterLogin = null;
+const tokenOk = () => !!(tok && tok.exp > Date.now() + 60000);
+function initAuth() {
+  if (tokenClient) return true;
+  if (!CLIENT_ID || !(window.google && google.accounts && google.accounts.oauth2)) return false;
+  tokenClient = google.accounts.oauth2.initTokenClient({
+    client_id: CLIENT_ID, scope: SCOPE,
+    callback: r => {
+      if (r.error) { toast('로그인하지 못했습니다: ' + r.error); return; }
+      if (!google.accounts.oauth2.hasGrantedAllScopes(r, SCOPE)) {
+        toast('드라이브 읽기 권한에 체크해야 비공개 파일을 열 수 있습니다. 다시 로그인해 주세요.', '로그인', () => login(afterLogin), 15000);
+        return;
+      }
+      tok = { t: r.access_token, exp: Date.now() + (+r.expires_in || 3600) * 1000 };
+      store.set(TOK, tok);
+      authUI();
+      const f = afterLogin; afterLogin = null;
+      if (f) f();
+    },
+    error_callback: () => toast('로그인 창이 닫혔거나 막혔습니다. 로그인 버튼을 다시 눌러 주세요.')
   });
-  driveMeta(id);
+  return true;
 }
-async function driveMeta(id) {
-  if (!DRIVE_KEY) { driveWhy = '플레이어에 드라이브 API 키가 아직 설정되지 않았습니다'; return; }
+// must run inside a tap: Google opens its sign-in window from here
+function login(then) {
+  if (!CLIENT_ID) { toast('구글 로그인이 아직 설정되지 않았습니다.'); return; }
+  if (!initAuth()) { toast('구글 로그인을 준비하는 중입니다. 잠시 뒤 다시 눌러 주세요.'); return; }
+  afterLogin = then || null;
+  tokenClient.requestAccessToken({ prompt: tok ? '' : 'consent' });
+}
+function logout() {
+  try { if (tok && window.google) google.accounts.oauth2.revoke(tok.t, () => {}); } catch (e) {}
+  tok = null; store.del(TOK); authUI();
+  toast('로그아웃했습니다.', null, null, 2500);
+}
+function authUI() {
+  $('auth').hidden = !CLIENT_ID;
+  if (tokenOk()) {
+    $('authS').textContent = `구글 로그인됨 · 약 ${Math.max(1, Math.round((tok.exp - Date.now()) / 60000))}분 유지`;
+    $('authB').textContent = '로그아웃';
+  } else {
+    $('authS').textContent = '비공개 드라이브 파일은 구글 로그인이 필요합니다';
+    $('authB').textContent = '구글 로그인';
+  }
+}
+$('authB').onclick = () => tokenOk() ? logout() : login();
+setInterval(authUI, 60000);
+
+async function driveMeta(id, token) {
+  const q = `${API}${encodeURIComponent(id)}?fields=name,size,mimeType&supportsAllDrives=true` + (token ? '' : `&key=${DRIVE_KEY}`);
   try {
-    const r = await fetch(`${API}${encodeURIComponent(id)}?fields=name&supportsAllDrives=true&key=${DRIVE_KEY}`);
+    const r = await fetch(q, token ? { headers: { Authorization: 'Bearer ' + token } } : {});
     const j = await r.json();
-    if (!r.ok) {
-      const c = j.error ? j.error.code : r.status;
-      driveWhy = c === 404 ? '파일이 없거나, 공유가 ‘링크가 있는 모든 사용자’로 돼 있지 않습니다'
-        : '드라이브 API 키 문제입니다 (' + (j.error ? j.error.message : c) + ')';
+    if (!r.ok) return { ok: false, code: j.error ? j.error.code : r.status, msg: j.error ? j.error.message : '' };
+    return { ok: true, name: j.name, size: +j.size || 0, type: j.mimeType || 'audio/mpeg' };
+  } catch (e) { return { ok: false, code: 0, msg: '인터넷 연결 문제' }; }
+}
+function setTitle(name) {
+  if (!cur || !name) return;
+  cur.title = name.replace(/\.(mp3|m4a|wav|aac)$/i, '').trim();
+  $('ttl').textContent = cur.title;
+  if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: cur.title, artist: 'MP3 플레이어' });
+  touchRecent(0, 0);
+}
+function driveFail(msg) {
+  driveWhy = msg;
+  $('sub').textContent = '재생할 수 없습니다 · ' + msg;
+  toast(msg, null, null, 12000);
+}
+function needLogin(src) {
+  $('sub').textContent = '비공개 파일입니다 · 구글 로그인이 필요합니다';
+  toast('비공개 파일이라 구글 로그인이 필요합니다.', '로그인', () => login(() => loadDrive(src.id, cur && cur.id === src.id ? cur.title : src.title)), 30000);
+}
+async function loadDrive(id, title) {
+  driveWhy = '';
+  const src = { key: 'drive:' + id, kind: 'drive', id, title: title || '드라이브 파일 ' + id.slice(0, 6), urls: [] };
+  prepare(src);
+  $('sub').textContent = '드라이브에서 파일을 찾는 중…';
+  // 1) shared with anyone: stream straight from the Drive API (starts at once, seeks without downloading)
+  if (DRIVE_KEY) {
+    const pub = await driveMeta(id, null);
+    if (cur !== src) return;
+    if (pub.ok) {
+      setTitle(pub.name);
+      src.urls = [`${API}${encodeURIComponent(id)}?alt=media&supportsAllDrives=true&key=${DRIVE_KEY}`];
+      setSource(src.urls[0], false);
       return;
     }
-    if (cur && cur.id === id && j.name) {
-      cur.title = j.name.replace(/\.(mp3|m4a|wav|aac)$/i, '').trim();
-      $('ttl').textContent = cur.title;
-      if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: cur.title, artist: 'MP3 플레이어' });
-      touchRecent(au.currentTime || 0, au.duration || 0);
+    if (pub.code === 0) return driveFail('인터넷 연결을 확인하고 다시 시도해 주세요');
+    if (pub.code !== 404) return driveFail('드라이브 API 키 문제입니다 (' + pub.msg + ')');
+  }
+  // 2) private: read it as the signed-in Google account
+  if (!CLIENT_ID) return driveFail('비공개 파일입니다. 공유를 ‘링크가 있는 모든 사용자’로 바꾸면 재생됩니다');
+  if (!tokenOk()) return needLogin(src);
+  const m = await driveMeta(id, tok.t);
+  if (cur !== src) return;
+  if (!m.ok) {
+    if (m.code === 401) { tok = null; store.del(TOK); authUI(); return needLogin(src); }
+    if (m.code === 404) return driveFail('로그인한 계정으로는 이 파일을 열 수 없습니다. 파일 주인 계정으로 로그인했는지 확인하세요');
+    if (m.code === 403) return driveFail('드라이브 읽기 권한이 없습니다. 로그아웃 후 다시 로그인하면서 권한에 체크해 주세요');
+    return driveFail('파일을 열 수 없습니다 (' + (m.msg || m.code) + ')');
+  }
+  setTitle(m.name);
+  await download(src, m);
+}
+// a signed-in request cannot be handed to the audio tag, so the file is downloaded first, with progress
+async function download(src, m) {
+  const mb = n => (n / 1048576).toFixed(1);
+  try {
+    const r = await fetch(`${API}${encodeURIComponent(src.id)}?alt=media&supportsAllDrives=true`, { headers: { Authorization: 'Bearer ' + tok.t } });
+    if (!r.ok) return driveFail('내려받지 못했습니다 (' + r.status + ')');
+    const total = m.size || +r.headers.get('Content-Length') || 0;
+    const rd = r.body.getReader(), parts = [];
+    let got = 0, last = 0;
+    for (;;) {
+      const { done, value } = await rd.read();
+      if (done) break;
+      if (cur !== src) { rd.cancel(); return; }
+      parts.push(value); got += value.length;
+      if (Date.now() - last > 250) {
+        last = Date.now();
+        $('sub').textContent = total ? `내려받는 중 ${Math.floor(got / total * 100)}% · ${mb(got)} / ${mb(total)} MB` : `내려받는 중 ${mb(got)} MB`;
+      }
     }
-  } catch (e) {}
+    if (cur !== src) return;
+    const url = URL.createObjectURL(new Blob(parts, { type: m.type.startsWith('audio/') ? m.type : 'audio/mpeg' }));
+    src.urls = [url];
+    setSource(url, true);
+  } catch (e) { if (cur === src) driveFail('내려받는 중 연결이 끊겼습니다. 다시 시도해 주세요'); }
 }
 function loadUrl(url) {
   let name = url;
@@ -355,28 +466,36 @@ function openText(text) {
   if (/^https?:\/\//i.test(text)) return loadUrl(text);
   toast('링크가 아닙니다: ' + text.slice(0, 60));
 }
-function load(src) {
+function prepare(src) {
   savePos(true);
-  if (objUrl && src.kind !== 'file') { URL.revokeObjectURL(objUrl); objUrl = null; }
+  // unload the old track first, so its last events can't be saved under the new file
+  au.pause();
+  au.removeAttribute('src');
+  au.load();
   const prev = store.get(REC, []).find(x => x.key === src.key);
-  if (prev && src.kind === 'drive' && /^드라이브 파일 /.test(src.title)) src.title = prev.title;
+  if (prev && /^드라이브 파일 /.test(src.title)) src.title = prev.title;
   cur = src; urlIdx = 0;
   $('ttl').textContent = src.title;
   $('kind').textContent = KIND[src.kind] || '';
   $('sub').textContent = '불러오는 중…';
-  au.src = src.urls[0];
-  au.load();
+  $('cur').textContent = '0:00'; $('tDur').textContent = '0:00'; $('tCur').textContent = '0:00';
+  $('ringBar').style.strokeDashoffset = CIRC;
   touchRecent(0, 0);
   if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: src.title, artist: 'MP3 플레이어' });
-  const p = au.play();
-  if (p) p.catch(() => { $('sub').textContent = '재생 버튼을 눌러 시작하세요'; });
 }
+function setSource(url, isBlob) {
+  if (objUrl && objUrl !== url) URL.revokeObjectURL(objUrl);
+  objUrl = isBlob ? url : null;
+  au.src = url;
+  au.load();
+  const p = au.play();
+  if (p) p.catch(() => { $('sub').textContent = '준비됐습니다 · 재생 버튼을 눌러 주세요'; });
+}
+function load(src) { prepare(src); setSource(src.urls[0], src.kind === 'file'); }
 $('file').onchange = e => {
   const f = e.target.files[0];
   if (!f) return;
-  if (objUrl) URL.revokeObjectURL(objUrl);
-  objUrl = URL.createObjectURL(f);
-  load({ key: 'file:' + f.name + ':' + f.size, kind: 'file', title: f.name.replace(/\.mp3$/i, ''), urls: [objUrl] });
+  load({ key: 'file:' + f.name + ':' + f.size, kind: 'file', title: f.name.replace(/\.mp3$/i, ''), urls: [URL.createObjectURL(f)] });
   e.target.value = '';
 };
 $('linkF').onsubmit = e => { e.preventDefault(); openText($('linkI').value); $('linkI').blur(); };
@@ -625,6 +744,7 @@ $('shot').onchange = async e => {
 
 setRate(rate);
 renderRecent();
+authUI();
 }
 </script>
 </body>
