@@ -197,6 +197,10 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
 {
 const $ = id => document.getElementById(id);
 const au = $('au');
+// Google blocks cross-site requests to Drive's download links (403), so public files are read
+// through the Drive API, which allows web pages. The key is restricted to this site and to the Drive API.
+const DRIVE_KEY = 'AIzaSyARnftyz344Z0_upZTSMt8r8jRBOKxGXFE';
+let driveWhy = '';
 const POS = 'mp3p.pos.', REC = 'mp3p.recent', SPD = 'mp3p.speed';
 const CIRC = 552.92;
 const PRESETS = [0.8, 1.0, 1.2, 1.5, 2.0];
@@ -307,15 +311,37 @@ function driveId(text) {
   const q = u.searchParams.get('id');
   return q && /^[\w-]{10,}$/.test(q) ? q : null;
 }
+const API = 'https://www.googleapis.com/drive/v3/files/';
 function loadDrive(id, title) {
+  const e = encodeURIComponent(id);
+  driveWhy = '';
   load({
     key: 'drive:' + id, kind: 'drive', id,
     title: title || '드라이브 파일 ' + id.slice(0, 6),
-    urls: [
-      `https://drive.usercontent.google.com/download?id=${encodeURIComponent(id)}&export=download&confirm=t`,
-      `https://drive.google.com/uc?export=download&id=${encodeURIComponent(id)}`
-    ]
+    urls: DRIVE_KEY
+      ? [`${API}${e}?alt=media&supportsAllDrives=true&key=${DRIVE_KEY}`]
+      : [`https://drive.usercontent.google.com/download?id=${e}&export=download&confirm=t`]
   });
+  driveMeta(id);
+}
+async function driveMeta(id) {
+  if (!DRIVE_KEY) { driveWhy = '플레이어에 드라이브 API 키가 아직 설정되지 않았습니다'; return; }
+  try {
+    const r = await fetch(`${API}${encodeURIComponent(id)}?fields=name&supportsAllDrives=true&key=${DRIVE_KEY}`);
+    const j = await r.json();
+    if (!r.ok) {
+      const c = j.error ? j.error.code : r.status;
+      driveWhy = c === 404 ? '파일이 없거나, 공유가 ‘링크가 있는 모든 사용자’로 돼 있지 않습니다'
+        : '드라이브 API 키 문제입니다 (' + (j.error ? j.error.message : c) + ')';
+      return;
+    }
+    if (cur && cur.id === id && j.name) {
+      cur.title = j.name.replace(/\.(mp3|m4a|wav|aac)$/i, '').trim();
+      $('ttl').textContent = cur.title;
+      if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: cur.title, artist: 'MP3 플레이어' });
+      touchRecent(au.currentTime || 0, au.duration || 0);
+    }
+  } catch (e) {}
 }
 function loadUrl(url) {
   let name = url;
@@ -381,9 +407,10 @@ au.addEventListener('error', () => {
   $('sub').textContent = `재생할 수 없습니다 · ${why} (코드 ${code})`;
   if (cur.kind === 'drive') {
     const view = `https://drive.google.com/file/d/${encodeURIComponent(cur.id)}/view`;
+    if (driveWhy) $('sub').textContent = '재생할 수 없습니다 · ' + driveWhy;
     toast(code === 2
       ? '인터넷 연결을 확인하고 다시 눌러 주세요.'
-      : '드라이브 파일을 받을 수 없습니다. 파일 공유가 ‘링크가 있는 모든 사용자’로 돼 있는지 확인하세요. 로그인 없이 열리는지 드라이브에서 바로 확인할 수 있습니다.',
+      : '드라이브 파일을 받을 수 없습니다. ' + (driveWhy || '파일 공유가 ‘링크가 있는 모든 사용자’로 돼 있는지 확인하세요.'),
       '드라이브에서 열기', () => window.open(view, '_blank'), 15000);
   } else if (cur.kind === 'url') {
     toast('이 링크는 mp3 파일 주소가 아닙니다: ' + cur.url.slice(0, 60), null, null, 10000);
