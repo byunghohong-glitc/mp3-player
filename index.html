@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#1b1f1a">
+<title>MP3 플레이어</title>
+<meta name="claude:search" content="휴대폰용 MP3 플레이어입니다. 0.1배 단위 재생 속도 조절, 10초 앞뒤 이동, 마지막 재생 위치 이어 듣기를 지원합니다. 카메라로 QR 코드를 찍으면 그 링크의 구글 드라이브 mp3를 바로 재생합니다. 녹음기 같은 어두운 기기 패널에 큰 진행 링이 있는 오디오 플레이어입니다.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday tool, quiet and sure
+   IDEA a pocket voice recorder: dark device face, one red record-style button
+   PICTURE the progress ring with large elapsed time, the live state of the track
+   COLOUR light sage ground, graphite device, record red, lime readout for speed
+   TYPE IBM Plex Sans KR 700 + IBM Plex Sans KR
+   LAYOUT one column on a phone: device, sources, recent list; centred column on wider screens */
+:root{color-scheme:light dark;--bg:light-dark(#e6eae1,#0e100d);--ink:light-dark(#151813,#eef1ea);--mute:light-dark(#566052,#9aa493);--panel:light-dark(#fbfcf9,#191c17);--line:light-dark(#cbd2c4,#2d3329);--dev:#1b1f1a;--dev2:#262b24;--devInk:#f1f4ec;--devMute:#9ea898;--acc:#ff5b3a;--lime:#c8f06a}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex Sans KR",system-ui,-apple-system,"Malgun Gothic",sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+button:focus-visible,input:focus-visible,label:focus-within{outline:3px solid var(--acc);outline-offset:2px}
+.app{max-width:560px;margin:0 auto;padding:max(16px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
+h1{font-size:32px;line-height:1.05;letter-spacing:-.02em;margin:4px 0 14px}
+h2{font-size:18px;margin:0 0 8px}
+.deck{background:var(--dev);color:var(--devInk);border-radius:28px;padding:20px 18px 18px;box-shadow:0 1px 0 #ffffff14 inset}
+.now{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.ttl{font-weight:600;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sub{color:var(--devMute);font-size:13px}
+.ring{position:relative;width:min(68vw,250px);aspect-ratio:1;margin:14px auto 6px}
+.ring svg{position:absolute;inset:0;width:100%;height:100%;transform:rotate(-90deg)}
+.ring .trk{stroke:#343a31}
+.ring .bar{stroke:var(--acc);transition:stroke-dashoffset .25s linear}
+.read{position:absolute;inset:0;display:grid;place-content:center;text-align:center}
+.cur{font-size:clamp(36px,11vw,46px);font-weight:700;letter-spacing:-.02em;line-height:1;font-variant-numeric:tabular-nums}
+.tot{color:var(--devMute);font-size:14px;margin-top:6px;font-variant-numeric:tabular-nums}
+.badge{justify-self:center;margin-top:10px;background:#c8f06a22;color:var(--lime);font-weight:700;font-size:14px;border-radius:99px;padding:2px 10px}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:44px;background:transparent;margin:0}
+input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:linear-gradient(90deg,var(--c,var(--acc)) var(--p,0%),#3a4136 var(--p,0%))}
+input[type=range]::-moz-range-track{height:6px;border-radius:3px;background:#3a4136}
+input[type=range]::-moz-range-progress{height:6px;border-radius:3px;background:var(--c,var(--acc))}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:22px;border-radius:50%;background:var(--devInk);margin-top:-8px;border:0}
+input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;background:var(--devInk);border:0}
+.times{display:flex;justify-content:space-between;color:var(--devMute);font-size:13px;margin-top:-6px;font-variant-numeric:tabular-nums}
+.tr{display:flex;justify-content:center;align-items:center;gap:clamp(18px,7vw,36px);margin:12px 0 16px}
+.skip{width:64px;height:64px;border-radius:50%;border:0;background:var(--dev2);color:var(--devInk);position:relative;display:grid;place-items:center}
+.skip svg{width:34px;height:34px}
+.skip b{position:absolute;font-size:12px;font-weight:700;top:50%;left:50%;transform:translate(-50%,-38%)}
+.skip:active,.sbtn:active,.chip:active{transform:scale(.95)}
+.play{width:84px;height:84px;border-radius:50%;border:0;background:var(--acc);color:#fff;display:grid;place-items:center;box-shadow:0 6px 0 #b8381f}
+.play:active{transform:translateY(4px);box-shadow:0 2px 0 #b8381f}
+.play svg{width:36px;height:36px}
+.spd{background:var(--dev2);border-radius:20px;padding:12px 14px 10px}
+.spdTop{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.sbtn{width:48px;height:48px;border-radius:14px;border:0;background:#353b32;color:var(--devInk);font-size:26px;line-height:1}
+.rate{font-size:34px;font-weight:700;color:var(--lime);font-variant-numeric:tabular-nums;letter-spacing:-.02em;text-align:center}
+.rate small{display:block;font-size:12px;font-weight:400;color:var(--devMute);letter-spacing:0}
+#rateR{--c:var(--lime)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{flex:1 1 0;min-width:52px;height:40px;border-radius:12px;border:1px solid #3d4439;background:transparent;color:var(--devInk);font-size:14px;font-variant-numeric:tabular-nums}
+.chip[aria-pressed=true]{background:var(--lime);color:#1b1f1a;border-color:var(--lime);font-weight:700}
+.src{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;margin:16px 0 10px}
+.big{display:flex;align-items:center;justify-content:center;gap:10px;min-height:60px;border-radius:18px;border:1px solid var(--line);background:var(--panel);font-weight:600;font-size:16px;text-align:center;padding:8px}
+.big svg{width:24px;height:24px;flex:none}
+.big.qr{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.big input{position:absolute;width:1px;height:1px;opacity:0}
+.link{display:flex;gap:8px}
+.link input{flex:1;height:48px;border-radius:14px;border:1px solid var(--line);background:var(--panel);padding:0 12px;font-size:16px}
+.link button{height:48px;border-radius:14px;border:0;background:var(--acc);color:#fff;font-weight:600;padding:0 18px;white-space:nowrap}
+.hint{color:var(--mute);font-size:13px;margin:6px 2px 0}
+.recent{margin-top:22px}
+.recent ul{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
+.recent li{display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--line)}
+.ri{flex:1;display:block;text-align:left;border:0;background:none;padding:12px 2px;min-height:56px}
+.ri .n{display:block;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ri .m{display:flex;align-items:center;gap:8px;color:var(--mute);font-size:13px}
+.ri .m i{flex:1;max-width:120px;height:4px;border-radius:2px;background:var(--line);overflow:hidden}
+.ri .m i span{display:block;height:100%;background:var(--acc)}
+.ri .m em{font-style:normal;white-space:nowrap;font-variant-numeric:tabular-nums}
+.del{width:44px;height:44px;border:0;background:none;color:var(--mute);font-size:22px}
+.empty{color:var(--mute);font-size:14px;padding:12px 2px}
+.sheet{position:fixed;inset:0;background:#0b0d0a;color:#f1f4ec;z-index:10;display:flex;flex-direction:column;padding:max(16px,env(safe-area-inset-top)) 16px max(20px,env(safe-area-inset-bottom))}
+.sheet[hidden]{display:none}
+.sheet header{display:flex;justify-content:space-between;align-items:center}
+.sheet h2{font-size:20px;margin:0}
+.x{width:48px;height:48px;border-radius:50%;border:0;background:#262b24;color:#f1f4ec;font-size:24px}
+.view{position:relative;flex:1;margin:14px 0;border-radius:24px;overflow:hidden;background:#000}
+.view video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.frame{position:absolute;left:50%;top:50%;width:min(64vw,260px);aspect-ratio:1;transform:translate(-50%,-50%);border-radius:22px;box-shadow:0 0 0 100vmax #0009;outline:3px solid var(--lime)}
+.scanMsg{text-align:center;font-size:15px;min-height:3em}
+.sheet .big{background:#262b24;border-color:#3d4439;color:#f1f4ec;position:relative}
+#toast{position:fixed;left:50%;bottom:max(20px,env(safe-area-inset-bottom));transform:translateX(-50%);width:min(92vw,520px);background:#151813;color:#f1f4ec;border-radius:16px;padding:12px 14px;display:flex;gap:12px;align-items:center;justify-content:space-between;z-index:20;box-shadow:0 8px 30px #0005;font-size:15px}
+#toast[hidden]{display:none}
+#toast button{border:0;background:var(--lime);color:#151813;font-weight:700;border-radius:10px;height:40px;padding:0 12px;white-space:nowrap}
+@media(prefers-reduced-motion:reduce){.ring .bar{transition:none}}
+@media(min-width:900px){.app{padding-top:40px}}
+</style>
+</head>
+<body>
+<main class="app">
+  <h1>MP3 플레이어</h1>
+
+  <section class="deck" aria-label="재생기">
+    <div class="now">
+      <div class="ttl" id="ttl">재생할 파일을 고르세요</div>
+      <div class="sub" id="kind"></div>
+    </div>
+    <div class="sub" id="sub">QR 스캔, 내 파일, 드라이브 링크 중 하나로 시작합니다</div>
+
+    <div class="ring">
+      <svg viewBox="0 0 200 200" aria-hidden="true">
+        <circle class="trk" cx="100" cy="100" r="88" fill="none" stroke-width="10"/>
+        <circle class="bar" id="ringBar" cx="100" cy="100" r="88" fill="none" stroke-width="10" stroke-linecap="round" stroke-dasharray="552.92" stroke-dashoffset="552.92"/>
+      </svg>
+      <div class="read">
+        <div class="cur" id="cur">0:00</div>
+        <div class="tot" id="left">남은 시간 0:00</div>
+        <div class="badge" id="badge">1.0×</div>
+      </div>
+    </div>
+
+    <input type="range" id="seek" min="0" max="1000" value="0" step="1" aria-label="재생 위치">
+    <div class="times"><span id="tCur">0:00</span><span id="tDur">0:00</span></div>
+
+    <div class="tr">
+      <button class="skip" id="back" aria-label="10초 뒤로">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 3.5v4.2h4.2"/></svg><b>10</b>
+      </button>
+      <button class="play" id="play" aria-label="재생">
+        <svg viewBox="0 0 24 24" fill="currentColor"><path id="playIcon" d="M8 5.5v13l11-6.5z"/></svg>
+      </button>
+      <button class="skip" id="fwd" aria-label="10초 앞으로">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 3.5v4.2h-4.2"/></svg><b>10</b>
+      </button>
+    </div>
+
+    <div class="spd">
+      <div class="spdTop">
+        <button class="sbtn" id="slow" aria-label="0.1배 느리게">−</button>
+        <div class="rate" id="rate">1.0×<small>재생 속도</small></div>
+        <button class="sbtn" id="fast" aria-label="0.1배 빠르게">+</button>
+      </div>
+      <input type="range" id="rateR" min="0.3" max="3" step="0.1" value="1" aria-label="재생 속도">
+      <div class="chips" id="chips"></div>
+    </div>
+  </section>
+
+  <div class="src">
+    <button class="big qr" id="scanBtn">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M7 12h10"/></svg>QR 스캔
+    </button>
+    <label class="big" id="fileLbl">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>내 파일 열기
+      <input type="file" id="file" accept="audio/mpeg,audio/mp3,.mp3,audio/*">
+    </label>
+  </div>
+  <form class="link" id="linkF">
+    <input type="url" id="linkI" placeholder="구글 드라이브 링크 붙여넣기" inputmode="url" autocomplete="off" aria-label="구글 드라이브 링크">
+    <button type="submit">재생</button>
+  </form>
+  <p class="hint">드라이브 파일은 공유 설정이 ‘링크가 있는 모든 사용자’여야 재생됩니다.</p>
+
+  <section class="recent">
+    <h2>최근 재생</h2>
+    <ul id="list"></ul>
+  </section>
+</main>
+
+<div class="sheet" id="scan" hidden role="dialog" aria-modal="true" aria-labelledby="scanH">
+  <header><h2 id="scanH">QR 코드 스캔</h2><button class="x" id="scanX" aria-label="닫기">×</button></header>
+  <div class="view"><video id="vid" playsinline muted></video><div class="frame"></div></div>
+  <p class="scanMsg" id="scanMsg">QR 코드를 네모 안에 맞춰 주세요</p>
+  <label class="big">사진을 찍어서 읽기
+    <input type="file" id="shot" accept="image/*" capture="environment">
+  </label>
+</div>
+
+<div id="toast" hidden role="status"><span id="toastT"></span><button id="toastB" hidden></button></div>
+<audio id="au" preload="metadata"></audio>
+
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const au = $('au');
+const POS = 'mp3p.pos.', REC = 'mp3p.recent', SPD = 'mp3p.speed';
+const CIRC = 552.92;
+const PRESETS = [0.8, 1.0, 1.2, 1.5, 2.0];
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
+  del(k) { try { localStorage.removeItem(k); } catch (e) {} }
+};
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt = s => {
+  if (!isFinite(s) || s < 0) s = 0;
+  s = Math.floor(s);
+  const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = String(s % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`;
+};
+const clampRate = r => Math.min(3, Math.max(0.3, Math.round(r * 10) / 10));
+
+let cur = null, urlIdx = 0, objUrl = null, lastSave = 0, dragging = false, toastTimer = 0;
+let rate = clampRate(+store.get(SPD, 1) || 1);
+
+/* ---------- toast ---------- */
+function toast(msg, act, fn, ms = 5000) {
+  $('toastT').textContent = msg;
+  const b = $('toastB');
+  b.hidden = !act;
+  if (act) { b.textContent = act; b.onclick = () => { fn(); $('toast').hidden = true; }; }
+  $('toast').hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $('toast').hidden = true; }, ms);
+}
+
+/* ---------- speed ---------- */
+$('chips').innerHTML = PRESETS.map(p => `<button class="chip" data-r="${p}" aria-pressed="false">${p.toFixed(1)}×</button>`).join('');
+function setRate(r) {
+  rate = clampRate(r);
+  au.defaultPlaybackRate = rate;
+  au.playbackRate = rate;
+  $('rate').firstChild.textContent = rate.toFixed(1) + '×';
+  $('badge').textContent = rate.toFixed(1) + '×';
+  $('rateR').value = rate;
+  $('rateR').style.setProperty('--p', ((rate - 0.3) / 2.7 * 100) + '%');
+  document.querySelectorAll('.chip').forEach(c => c.setAttribute('aria-pressed', String(+c.dataset.r === rate)));
+  store.set(SPD, rate);
+}
+$('slow').onclick = () => setRate(rate - 0.1);
+$('fast').onclick = () => setRate(rate + 0.1);
+$('rateR').oninput = e => setRate(+e.target.value);
+$('chips').onclick = e => { const c = e.target.closest('.chip'); if (c) setRate(+c.dataset.r); };
+
+/* ---------- position memory ---------- */
+function savePos(force) {
+  if (!cur || !isFinite(au.duration) || !au.duration) return;
+  const now = Date.now();
+  if (!force && now - lastSave < 2000) return;
+  lastSave = now;
+  const t = au.currentTime, d = au.duration;
+  if (d - t < 3) store.del(POS + cur.key);
+  else store.set(POS + cur.key, { t, d, at: now });
+  touchRecent(t, d);
+}
+
+/* ---------- recent list ---------- */
+function touchRecent(t, d) {
+  if (!cur) return;
+  let r = store.get(REC, []).filter(x => x.key !== cur.key);
+  r.unshift({ key: cur.key, title: cur.title, kind: cur.kind, id: cur.id || '', url: cur.url || '', t: t || 0, d: d || 0, at: Date.now() });
+  store.set(REC, r.slice(0, 30));
+  renderRecent();
+}
+const KIND = { drive: '구글 드라이브', file: '내 파일', url: '링크' };
+function renderRecent() {
+  const r = store.get(REC, []);
+  if (!r.length) { $('list').innerHTML = '<li class="empty">아직 재생한 파일이 없습니다. 들은 위치는 파일마다 자동으로 기억됩니다.</li>'; return; }
+  $('list').innerHTML = r.map((x, i) => {
+    const p = store.get(POS + x.key, null);
+    const t = p ? p.t : 0, d = p ? p.d : x.d;
+    const pct = d ? Math.min(100, t / d * 100) : 0;
+    const state = !d ? '' : p && t >= 3 ? `${fmt(t)} / ${fmt(d)}` : '처음부터';
+    return `<li><button class="ri" data-i="${i}"><span class="n">${esc(x.title)}</span><span class="m">${esc(KIND[x.kind] || '')}<i><span style="width:${pct.toFixed(1)}%"></span></i><em>${esc(state)}</em></span></button><button class="del" data-d="${i}" aria-label="목록에서 지우기">×</button></li>`;
+  }).join('');
+}
+$('list').onclick = e => {
+  const r = store.get(REC, []);
+  const d = e.target.closest('.del');
+  if (d) {
+    const x = r[+d.dataset.d];
+    store.set(REC, r.filter(y => y !== x && y.key !== x.key));
+    store.del(POS + x.key);
+    renderRecent();
+    return;
+  }
+  const b = e.target.closest('.ri');
+  if (!b) return;
+  const x = r[+b.dataset.i];
+  if (cur && cur.key === x.key) { togglePlay(); return; }
+  if (x.kind === 'drive') loadDrive(x.id, x.title);
+  else if (x.kind === 'url') loadUrl(x.url);
+  else { toast('휴대폰에서 같은 파일을 다시 골라 주세요. 들었던 위치부터 이어집니다.'); $('file').click(); }
+};
+
+/* ---------- sources ---------- */
+function driveId(text) {
+  let u;
+  try { u = new URL(text.trim()); } catch (e) { return null; }
+  if (!/(^|\.)google(usercontent)?\.com$/.test(u.hostname)) return null;
+  const m = u.pathname.match(/\/d\/([\w-]{10,})/);
+  if (m) return m[1];
+  const q = u.searchParams.get('id');
+  return q && /^[\w-]{10,}$/.test(q) ? q : null;
+}
+function loadDrive(id, title) {
+  load({
+    key: 'drive:' + id, kind: 'drive', id,
+    title: title || '드라이브 파일 ' + id.slice(0, 6),
+    urls: [
+      `https://drive.usercontent.google.com/download?id=${encodeURIComponent(id)}&export=download&confirm=t`,
+      `https://drive.google.com/uc?export=download&id=${encodeURIComponent(id)}`
+    ]
+  });
+}
+function loadUrl(url) {
+  let name = url;
+  try { name = decodeURIComponent(new URL(url).pathname.split('/').pop() || url).replace(/\.mp3$/i, ''); } catch (e) {}
+  load({ key: 'url:' + url, kind: 'url', url, title: name, urls: [url] });
+}
+function openText(text) {
+  text = (text || '').trim();
+  const id = driveId(text);
+  if (id) return loadDrive(id);
+  if (/^https?:\/\//i.test(text)) return loadUrl(text);
+  toast('링크가 아닙니다: ' + text.slice(0, 60));
+}
+function load(src) {
+  savePos(true);
+  if (objUrl && src.kind !== 'file') { URL.revokeObjectURL(objUrl); objUrl = null; }
+  const prev = store.get(REC, []).find(x => x.key === src.key);
+  if (prev && src.kind === 'drive' && /^드라이브 파일 /.test(src.title)) src.title = prev.title;
+  cur = src; urlIdx = 0;
+  $('ttl').textContent = src.title;
+  $('kind').textContent = KIND[src.kind] || '';
+  $('sub').textContent = '불러오는 중…';
+  au.src = src.urls[0];
+  au.load();
+  touchRecent(0, 0);
+  if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: src.title, artist: 'MP3 플레이어' });
+  const p = au.play();
+  if (p) p.catch(() => { $('sub').textContent = '재생 버튼을 눌러 시작하세요'; });
+}
+$('file').onchange = e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  if (objUrl) URL.revokeObjectURL(objUrl);
+  objUrl = URL.createObjectURL(f);
+  load({ key: 'file:' + f.name + ':' + f.size, kind: 'file', title: f.name.replace(/\.mp3$/i, ''), urls: [objUrl] });
+  e.target.value = '';
+};
+$('linkF').onsubmit = e => { e.preventDefault(); openText($('linkI').value); $('linkI').blur(); };
+
+/* ---------- audio events ---------- */
+au.addEventListener('loadedmetadata', () => {
+  au.playbackRate = rate;
+  $('sub').textContent = cur && cur.kind === 'drive' ? '구글 드라이브에서 재생 중' : '';
+  $('tDur').textContent = fmt(au.duration);
+  const s = cur && store.get(POS + cur.key, null);
+  if (s && s.t > 3 && s.t < au.duration - 3) {
+    au.currentTime = s.t;
+    toast(`지난번 위치 ${fmt(s.t)}부터 이어서 재생합니다`, '처음부터', () => { au.currentTime = 0; savePos(true); }, 6000);
+  }
+  paint();
+});
+au.addEventListener('play', () => { au.playbackRate = rate; icon(); });
+au.addEventListener('pause', () => { icon(); savePos(true); });
+au.addEventListener('ended', () => { icon(); if (cur) { store.del(POS + cur.key); touchRecent(0, au.duration); } });
+au.addEventListener('timeupdate', () => { paint(); savePos(false); });
+au.addEventListener('waiting', () => { if (cur) $('sub').textContent = '버퍼링 중…'; });
+au.addEventListener('playing', () => { if (cur) $('sub').textContent = cur.kind === 'drive' ? '구글 드라이브에서 재생 중' : ''; });
+au.addEventListener('error', () => {
+  if (!cur || !au.getAttribute('src')) return;
+  if (urlIdx < cur.urls.length - 1) { urlIdx++; au.src = cur.urls[urlIdx]; au.load(); au.play().catch(() => {}); return; }
+  $('sub').textContent = '재생할 수 없습니다';
+  toast(cur.kind === 'drive'
+    ? '드라이브 파일을 열 수 없습니다. 공유가 ‘링크가 있는 모든 사용자’인지, mp3 파일이 맞는지 확인하세요.'
+    : '이 파일을 재생할 수 없습니다.', null, null, 8000);
+});
+
+function paint() {
+  const d = au.duration, t = au.currentTime;
+  const f = isFinite(d) && d ? t / d : 0;
+  $('cur').textContent = fmt(t);
+  $('left').textContent = '남은 시간 ' + fmt(isFinite(d) ? (d - t) / rate : 0);
+  $('tCur').textContent = fmt(t);
+  $('ringBar').style.strokeDashoffset = (CIRC * (1 - f)).toFixed(1);
+  if (!dragging) { $('seek').value = Math.round(f * 1000); $('seek').style.setProperty('--p', (f * 100) + '%'); }
+}
+function icon() {
+  const on = !au.paused;
+  $('playIcon').setAttribute('d', on ? 'M7 5h3.5v14H7zM13.5 5H17v14h-3.5z' : 'M8 5.5v13l11-6.5z');
+  $('play').setAttribute('aria-label', on ? '일시정지' : '재생');
+}
+
+/* ---------- transport ---------- */
+function togglePlay() {
+  if (!cur) { toast('먼저 QR 스캔이나 파일 열기로 mp3를 불러오세요.'); return; }
+  if (au.paused) au.play().catch(() => toast('재생을 시작할 수 없습니다.'));
+  else au.pause();
+}
+function skip(s) {
+  if (!cur || !isFinite(au.duration)) return;
+  au.currentTime = Math.min(au.duration - 0.25, Math.max(0, au.currentTime + s));
+  paint(); savePos(true);
+}
+$('play').onclick = togglePlay;
+$('back').onclick = () => skip(-10);
+$('fwd').onclick = () => skip(10);
+$('seek').oninput = e => {
+  dragging = true;
+  const f = e.target.value / 1000;
+  e.target.style.setProperty('--p', (f * 100) + '%');
+  if (isFinite(au.duration)) $('tCur').textContent = fmt(f * au.duration);
+};
+$('seek').onchange = e => {
+  dragging = false;
+  if (isFinite(au.duration)) { au.currentTime = e.target.value / 1000 * au.duration; savePos(true); }
+};
+document.addEventListener('keydown', e => {
+  if (e.target.closest('input') || !$('scan').hidden) return;
+  if (e.key === ' ') { e.preventDefault(); togglePlay(); }
+  else if (e.key === 'ArrowLeft') skip(-10);
+  else if (e.key === 'ArrowRight') skip(10);
+  else if (e.key === '-' ) setRate(rate - 0.1);
+  else if (e.key === '+' || e.key === '=') setRate(rate + 0.1);
+});
+if ('mediaSession' in navigator) {
+  const ms = navigator.mediaSession;
+  const h = (a, f) => { try { ms.setActionHandler(a, f); } catch (e) {} };
+  h('play', () => au.play());
+  h('pause', () => au.pause());
+  h('seekbackward', () => skip(-10));
+  h('seekforward', () => skip(10));
+}
+addEventListener('pagehide', () => savePos(true));
+document.addEventListener('visibilitychange', () => { if (document.hidden) savePos(true); });
+
+/* ---------- QR scanner ---------- */
+let stream = null, scanTimer = 0, det = null, cvs = document.createElement('canvas');
+const ctx = cvs.getContext('2d', { willReadFrequently: true });
+async function decode(src, w, h, hard) {
+  if (det) { try { const r = await det.detect(src); if (r[0]) return r[0].rawValue; } catch (e) {} }
+  if (!window.jsQR) return null;
+  const k = Math.min(1, (hard ? 1200 : 640) / Math.max(w, h));
+  cvs.width = Math.round(w * k); cvs.height = Math.round(h * k);
+  ctx.drawImage(src, 0, 0, cvs.width, cvs.height);
+  const img = ctx.getImageData(0, 0, cvs.width, cvs.height);
+  const c = jsQR(img.data, img.width, img.height, { inversionAttempts: hard ? 'attemptBoth' : 'dontInvert' });
+  return c ? c.data : null;
+}
+async function initDetector() {
+  if (det || !('BarcodeDetector' in window)) return;
+  try { const f = await BarcodeDetector.getSupportedFormats(); if (f.includes('qr_code')) det = new BarcodeDetector({ formats: ['qr_code'] }); } catch (e) {}
+}
+async function openScan() {
+  $('scan').hidden = false;
+  $('scanMsg').textContent = 'QR 코드를 네모 안에 맞춰 주세요';
+  await initDetector();
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    $('scanMsg').textContent = '이 주소에서는 카메라를 바로 열 수 없습니다(HTTPS 필요). 아래 ‘사진을 찍어서 읽기’를 쓰세요.';
+    return;
+  }
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+    const v = $('vid');
+    v.srcObject = stream;
+    await v.play();
+    tick();
+  } catch (e) {
+    $('scanMsg').textContent = e.name === 'NotAllowedError'
+      ? '카메라 권한이 거부됐습니다. 브라우저 설정에서 카메라를 허용하거나 아래 사진 촬영을 쓰세요.'
+      : '카메라를 열 수 없습니다. 아래 사진 촬영을 쓰세요.';
+  }
+}
+async function tick() {
+  if (!stream) return;
+  const v = $('vid');
+  if (v.readyState >= 2 && v.videoWidth) {
+    const txt = await decode(v, v.videoWidth, v.videoHeight, false);
+    if (txt && stream) { if (navigator.vibrate) navigator.vibrate(60); closeScan(); found(txt); return; }
+  }
+  scanTimer = setTimeout(tick, 150);
+}
+function closeScan() {
+  clearTimeout(scanTimer);
+  if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+  $('vid').srcObject = null;
+  $('scan').hidden = true;
+}
+function found(txt) { toast('QR 인식: ' + txt.slice(0, 50)); openText(txt); }
+$('scanBtn').onclick = openScan;
+$('scanX').onclick = closeScan;
+$('shot').onchange = async e => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (!f) return;
+  $('scanMsg').textContent = '사진에서 QR 코드를 찾는 중…';
+  try {
+    const bm = await createImageBitmap(f);
+    const txt = await decode(bm, bm.width, bm.height, true);
+    if (txt) { closeScan(); found(txt); }
+    else $('scanMsg').textContent = 'QR 코드를 찾지 못했습니다. 더 가까이, 밝은 곳에서 다시 찍어 주세요.';
+  } catch (err) { $('scanMsg').textContent = '사진을 읽을 수 없습니다.'; }
+};
+
+setRate(rate);
+renderRecent();
+}
+</script>
+</body>
+</html>
